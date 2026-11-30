@@ -25,7 +25,6 @@ from __future__ import annotations
 import bisect
 import json
 import math
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
 
@@ -35,7 +34,7 @@ from PIL import Image, ImageDraw
 
 from .media import VideoInfo, iter_frames, video_info
 from .shots import FrameTrack, Shot
-from .util import fmt_time, read_json, write_json
+from .util import ContextThreadPoolExecutor, fmt_time, read_json, write_json
 from .visual import _font, _to_pil
 
 VERSION = 4
@@ -799,7 +798,7 @@ def run(video: str | Path, out: Path, track: FrameTrack, shots: list[Shot], info
             if reader(ap) is None:
                 got = asker(_public(t), [Path(out) / im for im in t["images"]])
                 write_json(ap, {"filled": True, "by": "vlm", **(got or {})})
-        with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        with ContextThreadPoolExecutor(max_workers=max(1, workers)) as pool:
             list(pool.map(one, tasks))
 
     def waiting(tasks: list[dict], reader, stage: str, rnd: int) -> dict | None:

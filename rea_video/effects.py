@@ -89,11 +89,11 @@ def extract_effects(src: str | Path, out_dir: str | Path) -> dict:
     try:
         import onnxruntime as ort
 
-        from .stems import MODEL_THREADS
+        from .util import model_threads
 
         model = ensure_model()
         so = ort.SessionOptions()
-        so.intra_op_num_threads = MODEL_THREADS
+        so.intra_op_num_threads = model_threads()
         session = ort.InferenceSession(str(model), so, providers=["CPUExecutionProvider"])
     except Exception as e:  # offline / no onnxruntime: the report falls back to effects found on the mix
         LOG.warning("effects separation unavailable: %s", e)

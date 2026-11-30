@@ -1,10 +1,12 @@
 """Small shared helpers: logging, JSON IO, env loading, time formatting."""
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -69,7 +71,15 @@ def _json_default(value: Any) -> Any:
     return str(value)
 
 
-def read_image(path):
+class ContextThreadPoolExecutor(ThreadPoolExecutor):
+    """ThreadPoolExecutor that propagates caller contextvars (such as report language) into worker threads."""
+
+    def submit(self, fn, /, *args, **kwargs):
+        ctx = contextvars.copy_context()
+        return super().submit(ctx.run, fn, *args, **kwargs)
+
+
+def read_image(path, flags: int | None = None):
     """cv2.imread that also opens paths with non-ASCII characters on Windows (imread goes through the ANSI
     file API there and returns None for a Chinese folder name). None when the file is missing or unreadable."""
     import cv2
@@ -79,16 +89,19 @@ def read_image(path):
         data = np.fromfile(str(path), dtype=np.uint8)
     except OSError:
         return None
-    return cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
+    mode = cv2.IMREAD_COLOR if flags is None else flags
+    return cv2.imdecode(data, mode) if data.size else None
 
 
 def write_image(path, img, params: list[int] | None = None) -> bool:
     """cv2.imwrite counterpart of read_image; the format follows the file extension."""
     import cv2
 
-    ok, buf = cv2.imencode(Path(path).suffix or ".jpg", img, params or [])
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    ok, buf = cv2.imencode(p.suffix or ".jpg", img, params or [])
     if ok:
-        buf.tofile(str(path))
+        buf.tofile(str(p))
     return bool(ok)
 
 

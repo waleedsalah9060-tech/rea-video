@@ -29,7 +29,7 @@ from pathlib import Path
 
 from . import __version__
 from .classify import LABELS
-from .util import LOG
+from .util import LOG, _proxy_map
 
 
 @dataclass
@@ -182,7 +182,8 @@ class VLMClient:
 
     @property
     def gave_up(self) -> bool:
-        return self.dead_requests >= self.MAX_DEAD_REQUESTS
+        with self._lock:
+            return self.dead_requests >= self.MAX_DEAD_REQUESTS
 
     def _post(self, model: str, content: list[dict], max_tokens: int) -> str:
         body = json.dumps({"model": model, "messages": [{"role": "user", "content": content}],
@@ -192,7 +193,8 @@ class VLMClient:
         req = urllib.request.Request(self.cfg.base_url + "/chat/completions", data=body, method="POST",
                                      headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.cfg.api_key}",
                                               "User-Agent": f"rea-video/{__version__}"})
-        with urllib.request.urlopen(req, timeout=self.cfg.timeout) as resp:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler(_proxy_map()))
+        with opener.open(req, timeout=self.cfg.timeout) as resp:
             data = json.loads(resp.read().decode())
         try:
             content = data["choices"][0]["message"]["content"]
@@ -223,10 +225,14 @@ class VLMClient:
                     return got
             except (OSError, ValueError):
                 pass  # a half-written file from an interrupted run: ask again
-        if self.gave_up:
+        with self._lock:
+            gave_up = self.dead_requests >= self.MAX_DEAD_REQUESTS
+            part = self.video_part
+            part_settled = self._part_settled
+            models = list(self.models)
+        if gave_up:
             raise RuntimeError("VLM skipped: service failed on every model for earlier requests")
         has_video = any(mime.startswith("video/") for _, mime in media)
-        part = self.video_part
         swapped = False
 
         def build(video_part: str) -> list[dict]:
@@ -237,8 +243,9 @@ class VLMClient:
         content = build(part)
         last: Exception | None = None
         refused = False
-        for model in list(self.models):
-            for attempt in range(2):
+        for model in models:
+            attempt = 0
+            while attempt < 2:
                 try:
                     t = time.time()
                     text = self._post(model, content, max_tokens)
@@ -265,32 +272,39 @@ class VLMClient:
                     last = RuntimeError(f"HTTP {exc.code} {exc.reason}: {why}" if why else f"HTTP {exc.code} {exc.reason}")
                     LOG.warning("VLM %s attempt %d failed: %s", model, attempt + 1, str(last)[:200])
                     if exc.code in self.REQUEST_ERRORS:
-                        if has_video and not self._part_settled and not swapped:
-                            # some endpoints take a clip only as a video_url part: try that form once
+                        with self._lock:
+                            settled_now = self._part_settled
+                        if has_video and not part_settled and not settled_now and not swapped:
+                            # some endpoints take a clip only as a video_url part: try that form without spending a retry
                             part, swapped = "video_url", True
                             content = build(part)
                             continue
                         if swapped:  # refused both ways: this endpoint does not take clips, stop trying the other form
                             with self._lock:
                                 self._part_settled = True
+                            part_settled = True
                         # this request is what the endpoint refuses (too large, video not accepted): the same
                         # bytes will not pass a second time, and other shots are not affected
                         refused = True
                         break
+                    attempt += 1
                     if exc.code == 429:
-                        try:
-                            wait = float(exc.headers.get("Retry-After") or 5)
-                        except (TypeError, ValueError):
-                            wait = 5.0
-                        time.sleep(min(max(wait, 1.0), 30.0))
+                        if attempt < 2:
+                            try:
+                                wait = float(exc.headers.get("Retry-After") or 5)
+                            except (TypeError, ValueError):
+                                wait = 5.0
+                            time.sleep(min(max(wait, 1.0), 30.0))
                     elif 400 <= exc.code < 500 and exc.code != 408:
                         break  # bad key, unknown model: retrying this model changes nothing, the next one may answer
-                    else:
+                    elif attempt < 2:
                         time.sleep(1.5)
                 except (OSError, http.client.HTTPException, ValueError, KeyError) as exc:
                     last = exc
-                    LOG.warning("VLM %s attempt %d failed: %s", model, attempt + 1, str(exc)[:200])
-                    time.sleep(1.5)
+                    attempt += 1
+                    LOG.warning("VLM %s attempt %d failed: %s", model, attempt, str(exc)[:200])
+                    if attempt < 2:
+                        time.sleep(1.5)
         if not refused and not isinstance(last, (ValueError, KeyError)):  # transport/server errors, not a bad answer
             with self._lock:
                 self.dead_requests += 1

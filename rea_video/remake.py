@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import math
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -54,7 +55,8 @@ def render_still_motion(image: Path, out: Path, duration: float, size: tuple[int
         frame = cv2.warpAffine(img, M, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
         proc.stdin.write(frame.tobytes())
     proc.stdin.close()
-    proc.wait()
+    if proc.wait() != 0:
+        raise RuntimeError(f"ffmpeg failed rendering {out}")
     return out
 
 
@@ -387,7 +389,7 @@ def assemble(breakdown_path: Path, results_path: Path, out_dir: Path | None = No
     if b["source"].get("has_audio"):
         _ff(["-i", str(silent), "-i", str(src), "-map", "0:v", "-map", "1:a?", "-c:v", "copy", "-c:a", "aac", "-shortest", str(final)])
     else:
-        final = silent
+        shutil.copyfile(silent, final)
     compare = out_dir / "compare.mp4"
     ch = 720 if h >= 720 else h - h % 2
     label = ",drawtext=text='{t}':x=10:y=10:fontcolor=white:box=1:boxcolor=black@0.5"

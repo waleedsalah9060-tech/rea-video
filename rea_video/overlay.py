@@ -117,9 +117,9 @@ def get_ocr():
             kwargs = {"rec_model_path": str(rec_model(lang))} if lang in _REC_MODELS else {}
             # as many threads as the separation models get: OCR runs alongside them, and more threads than the
             # performance cores only fight over them (faster alone too, same reads)
-            from .stems import MODEL_THREADS
+            from .util import model_threads
 
-            kwargs["intra_op_num_threads"] = MODEL_THREADS
+            kwargs["intra_op_num_threads"] = model_threads()
             if lang in _NO_ANGLE_CLS:
                 kwargs["use_cls"] = False  # rapidocr-onnxruntime takes it as a constructor option too
             _OCR[lang] = _ocr_engine(**kwargs)

@@ -39,6 +39,23 @@ def _bgr(hexs: str) -> np.ndarray:
     return np.array([int(h[4:6], 16), int(h[2:4], 16), int(h[0:2], 16)], np.float32) / 255.0
 
 
+def _read_image(path: Path, flags: int = cv2.IMREAD_COLOR) -> np.ndarray | None:
+    try:
+        data = np.fromfile(str(path), dtype=np.uint8)
+    except OSError:
+        return None
+    return cv2.imdecode(data, flags) if data.size else None
+
+
+def _write_image(path: Path, img: np.ndarray) -> bool:
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    ok, buf = cv2.imencode(p.suffix or ".png", img)
+    if ok:
+        buf.tofile(str(p))
+    return bool(ok)
+
+
 def _zorder(xy: np.ndarray) -> np.ndarray:
     """Order points along a Z curve, so two shapes sorted this way pair up points that sit near each other."""
     q = np.clip((xy * 1023).astype(np.int64), 0, 1023)
@@ -79,7 +96,10 @@ class Scene:
         self.centre = np.array(sc.get("centre", [0.5, 0.5]), np.float32) * (W, H)
         rng = np.random.default_rng(seed)
         if self.draw == "cutout":
-            img = cv2.imread(str(base / sc["cutout"]), cv2.IMREAD_UNCHANGED)
+            cutout_path = base / sc["cutout"]
+            img = _read_image(cutout_path, cv2.IMREAD_UNCHANGED)
+            if img is None:
+                raise FileNotFoundError(cutout_path)
             img = cv2.resize(img, (W, H), interpolation=cv2.INTER_AREA)
             a = img[..., 3:4].astype(np.float32) / 255.0
             self.layer = img[..., :3].astype(np.float32) / 255.0 * a  # premultiplied
@@ -241,7 +261,7 @@ def main(argv: list[str] | None = None) -> int:
     spec = Path(a.spec)
     if a.frame is not None:
         out = Path(a.out or spec.with_name(f"frame_{a.frame:.2f}.png"))
-        cv2.imwrite(str(out), Redraw(spec).frame(a.frame))
+        _write_image(out, Redraw(spec).frame(a.frame))
     else:
         if not shutil.which("ffmpeg"):
             raise SystemExit("ffmpeg not found")
