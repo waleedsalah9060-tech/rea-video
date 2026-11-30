@@ -432,15 +432,20 @@ def write(b: dict, out: Path) -> Path:
 
 # ------------------------------------------------------------------ read and check: the videomd reference library --
 
+def _videomd_pkg():
+    try:
+        import videomd
+    except ImportError as exc:
+        raise RuntimeError(T("缺少 videomd 包，请先运行：pip install 'videomd>=1.1'",
+                             "missing 'videomd' package; install it with: pip install 'videomd>=1.1'")) from exc
+    return videomd
+
+
 def read(root: Path) -> dict:
     """The package as data: {"card", "map", "timeline": [shot dicts], "shots": {n: front matter}}."""
-    import videomd
-
-    return videomd.read(root)
+    return _videomd_pkg().read(root)
 
 
 def check(root: Path) -> list[str]:
     """Problems that make `root` a non-conforming package (empty list = conforms), per the VIDEO.md spec."""
-    import videomd
-
-    return videomd.check(root)
+    return _videomd_pkg().check(root)

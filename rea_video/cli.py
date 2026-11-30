@@ -221,7 +221,11 @@ def cmd_videomd(args) -> int:
     if args.check:
         from .videomd import check
 
-        errs = check(root)
+        try:
+            errs = check(root)
+        except RuntimeError as e:
+            print(f"rea-video: {e}", file=sys.stderr)
+            return 2
         print("\n".join(errs) if errs else T("符合 VIDEO.md 规范", "conforms to the VIDEO.md spec"))
         return 1 if errs else 0
     b = read_json(root / "breakdown.json")

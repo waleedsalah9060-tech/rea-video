@@ -48,36 +48,60 @@ install_failed() {
 
 # Python ≤ 3.12 上的 OCR 依赖 rapidocr-onnxruntime 会带上 opencv-python，和 rea-video 的 opencv-python-headless
 # 共用 cv2 目录，后装的覆盖先装的（3.13 及以上用的 rapidocr 3 不带，下面自然跳过）。
-# 只留 headless 一套：删掉 opencv-python 后强制重装 headless（删除会带走共用文件）。
-dedupe_cv() {  # 参数：能跑 pip 的命令，如 python -m pip / pipx runpip rea-video
+# 在独立环境（pipx / .venv）或安装前本来没有 opencv-python 时，删掉多余的 opencv-python 并保留 headless。
+dedupe_cv() {  # 参数：had_gui_cv(0|1) + 能跑 pip 的命令，如 0 python -m pip / 0 pipx runpip rea-video
+  local had_gui_cv="$1"
+  shift
   if "$@" show opencv-python >/dev/null 2>&1; then
+    if [ "$had_gui_cv" = "1" ]; then
+      echo "⚠ 当前环境原本已安装 opencv-python，为避免破坏其他项目未自动卸载；若 cv2 冲突建议使用默认隔离安装。" >&2
+      return 0
+    fi
     "$@" uninstall -y opencv-python >/dev/null
     "$@" install --force-reinstall --no-deps "opencv-python-headless>=4.8,<5" >/dev/null
     echo "已去掉重复的 opencv-python，只保留 opencv-python-headless"
   fi
 }
 
-# ---- 安装 CLI：pip -> (系统 Python 不让装时) pipx -> 仓库内 .venv ----
+install_into_repo_venv() {
+  "$PY" -m venv "$ROOT/.venv" || install_failed
+  "$ROOT/.venv/bin/python" -m pip install -e "$ROOT[ocr]" || install_failed
+  dedupe_cv 0 "$ROOT/.venv/bin/python" -m pip
+  mkdir -p "$HOME/.local/bin"
+  ln -sfn "$ROOT/.venv/bin/rea-video" "$HOME/.local/bin/rea-video"
+  echo "已装到隔离环境 $ROOT/.venv，命令链接到 ~/.local/bin/rea-video"
+  case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "⚠ ~/.local/bin 不在 PATH 里，把它加进 shell 配置。" >&2 ;; esac
+}
+
+# ---- 安装 CLI：默认优先隔离环境（pipx -> 仓库内 .venv），避免污染当前激活环境或误删已有 opencv-python ----
+# 如需强制装进当前解释器环境（如专用开发 venv），可设 REA_INSTALL_IN_ACTIVE_ENV=1。
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
-if "$PY" -m pip install -e "$ROOT[ocr]" 2>&1 | tee "$log"; [ "${PIPESTATUS[0]}" -eq 0 ]; then
-  dedupe_cv "$PY" -m pip
-elif grep -qi "externally-managed" "$log"; then
-  echo "系统 Python 不允许直接 pip 安装（PEP 668），改用隔离环境。" >&2
-  if command -v pipx >/dev/null 2>&1; then
-    pipx install --force --python "$PY" -e "$ROOT[ocr]" || install_failed
-    dedupe_cv pipx runpip rea-video
+if [ "${REA_INSTALL_IN_ACTIVE_ENV:-0}" = "1" ]; then
+  had_gui_cv=0
+  "$PY" -m pip show opencv-python >/dev/null 2>&1 && had_gui_cv=1
+  set +e
+  "$PY" -m pip install -e "$ROOT[ocr]" 2>&1 | tee "$log"
+  pip_rc="${PIPESTATUS[0]}"
+  set -e
+  if [ "$pip_rc" -eq 0 ]; then
+    dedupe_cv "$had_gui_cv" "$PY" -m pip
+  elif grep -qi "externally-managed" "$log"; then
+    echo "系统 Python 不允许直接 pip 安装（PEP 668），改用隔离环境。" >&2
+    if command -v pipx >/dev/null 2>&1; then
+      pipx install --force --python "$PY" -e "$ROOT[ocr]" || install_failed
+      dedupe_cv 0 pipx runpip rea-video
+    else
+      install_into_repo_venv
+    fi
   else
-    "$PY" -m venv "$ROOT/.venv" || install_failed
-    "$ROOT/.venv/bin/python" -m pip install -e "$ROOT[ocr]" || install_failed
-    dedupe_cv "$ROOT/.venv/bin/python" -m pip
-    mkdir -p "$HOME/.local/bin"
-    ln -sfn "$ROOT/.venv/bin/rea-video" "$HOME/.local/bin/rea-video"
-    echo "已装到 $ROOT/.venv，命令链接到 ~/.local/bin/rea-video"
-    case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "⚠ ~/.local/bin 不在 PATH 里，把它加进 shell 配置。" >&2 ;; esac
+    install_failed
   fi
+elif command -v pipx >/dev/null 2>&1; then
+  pipx install --force --python "$PY" -e "$ROOT[ocr]" || install_failed
+  dedupe_cv 0 pipx runpip rea-video
 else
-  install_failed
+  install_into_repo_venv
 fi
 
 # ---- 链接 skill：只链到已经装了的 agent（都没装就链到 ~/.claude/skills） ----

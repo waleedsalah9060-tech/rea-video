@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import hashlib
+import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -20,7 +20,7 @@ from .plan import Planner
 from .probe import provenance
 from .motion import element_crops, motion_events, palette, strip_frames
 from .shots import build_track, detect_shots
-from .util import LOG, fmt_time, round_floats, write_json, read_image
+from .util import ContextThreadPoolExecutor, LOG, fmt_time, round_floats, write_json, read_image
 from . import aspects
 from .faces import shot_faces
 from .visual import LABEL_SHORT, shot_sheet, storyboard
@@ -176,7 +176,7 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
 
         # the separation model runs in native code and leaves the shot analysis free to run alongside it
         LOG.info("separating stems (vocals / music) in the background")
-        stems_pool = ThreadPoolExecutor(max_workers=1)
+        stems_pool = ContextThreadPoolExecutor(max_workers=1)
         stems_job = stems_pool.submit(run_stems)
         stems_pool.shutdown(wait=False)
 
@@ -192,7 +192,7 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
         sid = f"shot_{s.index:03d}"
         still_jobs.append((s.start + min(0.05, s.duration / 4), out / "shots" / f"{sid}_first.jpg"))
         still_jobs.append((max(s.start, s.end - min(0.08, s.duration / 4)), out / "shots" / f"{sid}_last.jpg"))
-    decode_pool = ThreadPoolExecutor(max_workers=3)
+    decode_pool = ContextThreadPoolExecutor(max_workers=3)
     samples_job = decode_pool.submit(collect_all_samples, str(video), info, shots)
     sheets_job = decode_pool.submit(key_sheets, video, info, kf_by_shot)
     if track.n < STILLS_BATCH_EVERY * len(shots):  # dense cuts: one decode beats a seek per still
@@ -204,7 +204,7 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
             return min(track.n - 1, int(np.ceil(t * track.fps - 1e-6)))
         stills_job = decode_pool.submit(extract_frames, video, [(first_at(t), p) for t, p in still_jobs], still_w)
     else:
-        still_pool = ThreadPoolExecutor(max_workers=4)
+        still_pool = ContextThreadPoolExecutor(max_workers=4)
         stills_job = [still_pool.submit(extract_frame, video, t, p, still_w) for t, p in still_jobs]
 
     # ---------------- packaging layer: subtitles / 花字 / stickers on one timeline ---------------
@@ -329,6 +329,12 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
             client = vlm_client or VLMClient(cfg, out / "vlm_cache")
             vlm_info = {"used": False, "requested": True, "status": "failed", "model": cfg.describe(), "media": cfg.media, "errors": []}
 
+            err_lock = threading.Lock()
+
+            def record_error(msg: str) -> None:
+                with err_lock:
+                    vlm_info["errors"].append(msg)
+
             def run_unit(unit: list[dict]) -> None:
                 """One VLM call per unit: a single shot, or the jump-cut pieces of one take seen as one clip."""
                 first, last = unit[0], unit[-1]
@@ -370,7 +376,7 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
                         except Exception as exc2:  # pragma: no cover
                             exc = exc2
                     if raw is None:
-                        vlm_info["errors"].append(f"{first['id']}: {str(exc)[:160]}")
+                        record_error(f"{first['id']}: {str(exc)[:160]}")
                         return
                 answers = take_results(raw, len(unit)) if len(unit) > 1 else [raw]
                 for i, (rec, ans) in enumerate(zip(unit, answers)):
@@ -381,7 +387,7 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
                         rec["vlm"]["take"] = {"shots": [r["index"] for r in unit], "piece": i + 1}
 
             units = vlm_units(shot_records, max_shots_vlm)
-            with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+            with ContextThreadPoolExecutor(max_workers=max(1, workers)) as pool:
                 list(pool.map(run_unit, units))
             if whole_vlm:
                 try:

@@ -97,7 +97,8 @@ rea-video capsule-draft out/ref/breakdown.json --capsule-root $CC --capsule-name
 
 | 命令 | 作用 |
 |---|---|
-| `decompose VIDEO [--vlm] [--no-ocr] [--ocr-lang zh\|ja\|ko] [--lang zh\|en] [--no-packaging] [--max-vlm-shots N] [--no-asr] [--asr-lang auto\|bn] [--no-speakers]` | 拆解，输出 breakdown.json、report.html/md、拆片包（`VIDEO.md` + `video/`）、storyboard.jpg、每镜首尾帧，`packaging/`（字幕 SRT、带样式的 ASS、包装时间轴、贴纸截图），以及 `sfx/`（每处音效从原片剪出的一小段，报告音效表里可直接试听）；`--lang en` 让结论、报告、`summary` 输出和 VLM 描述都用英文（默认中文；agent 按用户提问的语言选，`rea-video prefs lang en` 可设成默认；breakdown.json 里的 `*_zh` 字段名保留，内容跟报告语言走）；`--no-packaging` 跳过包装层（省约每分钟 30–50 秒）；`--ocr-lang ja` 用日文识别模型读字幕和花字（首次使用自动下载约 10 MB 到 `$REA_VIDEO_MODELS`，离线时可用 `$REA_OCR_REC_MODEL` 指向本地模型），`rea-video prefs ocr_lang ja` 可设成默认；`--ocr-lang ko` 同理用韩文识别模型（PP-OCRv5，约 14 MB），并关掉文字方向分类（它会把韩文行误判成倒置、读成乱码）；`--max-vlm-shots N` 是最多发给 VLM 的调用数（默认 60），镜头更多时先看最拿不准的，其余只靠确定性取证，`VLM:` 一行会写明送了多少个；装了可选的 `rea-video[asr]` 时会在人声干声上做本地语音识别，带时间的台词写进 `speech.lines` 和报告的脚本表（机器听写，未校对），`--no-asr` 跳过；台词是孟加拉语时加 `--asr-lang bn`，换用孟加拉语识别模型（SenseVoice 不认孟加拉语，会听成英/日/韩文；首次使用自动下载约 90 MB 到 `$REA_VIDEO_MODELS`），`rea-video prefs asr_lang bn` 可设成默认 |
+| `decompose VIDEO [--vlm] [--no-vlm] [--no-whole] [--no-survey] [--no-stems] [--no-ocr] [--ocr-lang zh\|ja\|ko] [--lang zh\|en] [--no-packaging] [--workers N] [--max-vlm-shots N] [--engine ID] [--meta JSON] [--no-asr] [--asr-lang auto\|bn] [--no-speakers]` | 拆解，输出 breakdown.json、report.html/md、拆片包（`VIDEO.md` + `video/`）、storyboard.jpg、每镜首尾帧，`packaging/`（字幕 SRT、带样式的 ASS、包装时间轴、贴纸截图），以及 `sfx/`（每处音效从原片剪出的一小段，报告音效表里可直接试听）；`--lang en` 让结论、报告、`summary` 输出和 VLM 描述都用英文（默认中文；agent 按用户提问的语言选，`rea-video prefs lang en` 可设成默认；breakdown.json 里的 `*_zh` 字段名保留，内容跟报告语言走）；`--no-stems` 跳过人声/配乐分离；`--no-whole` 跳过整片结构 VLM 调用；`--no-packaging` 跳过包装层（省约每分钟 30–50 秒）；`--ocr-lang ja` 用日文识别模型读字幕和花字（首次使用自动下载约 10 MB 到 `$REA_VIDEO_MODELS`，离线时可用 `$REA_OCR_REC_MODEL` 指向本地模型），`rea-video prefs ocr_lang ja` 可设成默认；`--ocr-lang ko` 同理用韩文识别模型（PP-OCRv5，约 14 MB），并关掉文字方向分类（它会把韩文行误判成倒置、读成乱码）；`--max-vlm-shots N` 是最多发给 VLM 的调用数（默认 60），镜头更多时先看最拿不准的，其余只靠确定性取证，`VLM:` 一行会写明送了多少个；装了可选的 `rea-video[asr]` 时会在人声干声上做本地语音识别，带时间的台词写进 `speech.lines` 和报告的脚本表（机器听写，未校对），`--no-asr` 跳过；台词是孟加拉语时加 `--asr-lang bn`，换用孟加拉语识别模型（SenseVoice 不认孟加拉语，会听成英/日/韩文；首次使用自动下载约 90 MB 到 `$REA_VIDEO_MODELS`），`rea-video prefs asr_lang bn` 可设成默认 |
+| `stems VIDEO [-o OUT_DIR]` | 只把音轨剥离为 `stems/original.wav`（原声）、`vocals.wav`（人声干声）、`music.wav`（配乐）与可选 `effects.wav`（音效） |
 | `survey VIDEO [-o OUT_DIR] [--vlm] [--no-detail] [--workers N]` | 先看后拆：第一轮把全片排成一张小格总览图（只为找切点，格子小省 token；张数按剪辑快慢定，一半等距、一半放在画面变化多的地方），问每两格之间是同一画面、画面变化多、硬切、转场还是看不清；转场和看不清的地方下一轮放大逐帧再看（总览上已经够密的转场、相邻两帧之间的看不清不再放大，由画面变化曲线定）（转场按变化最大的帧抽，同一轮的任务可以并发，最多三轮）；切点定下来后每镜都上关键帧图（动作多的镜头出候选帧，短镜头几格），让 AI 挑出关键帧、标明是哪一种，并判断画面是怎么做出来的。每张图都填到模型不缩图的大小（约 1568 px / 1.15 MP），一张能放多少格就放多少。问答是 JEV 格式：`state` 放材料，问题带 `criteria`，答案只写选项和概率。结果写进 `survey/timeline.json`（切点、转场时长、每镜关键帧、镜头长度、画面变化曲线、每段底层画面判断），decompose 按它切镜，报告和拆片包的「节奏与关键帧」也来自它。没有 VLM 时由 agent 回答：命令输出要看的图和要写的答案文件，答完再跑同一条命令；`--vlm` 用配置的模型自动答；decompose 开了 VLM 时会自动先跑（`--no-survey` 跳过） |
 | `review OUT_DIR` | 给能看图的 agent 生成逐镜看图任务（review_tasks.json）和答案模板（review_answers.json） |
 | `apply-review OUT_DIR [ANSWERS] [--by NAME] [--lang zh\|en]` | 把 agent 看图的答案和确定性结果融合，重写 breakdown.json 和报告；`--lang` 可以在这一步换报告语言（结论、证据和报告文字重新生成，VLM 已写好的描述和提示词保持原语言） |
@@ -111,6 +112,8 @@ rea-video capsule-draft out/ref/breakdown.json --capsule-root $CC --capsule-name
 | `pdf OUT_DIR` | 把 report.html 打印成 report.pdf（用本机的 Chrome / Chromium / Edge，`REA_CHROME` 可指定路径；正文的折叠内容展开，时间轴、逐镜取证这类查阅数据保持折叠） |
 | `tiles VIDEO --start --end --every` | 按时间抽帧拼图，近距离复核 |
 | `frames OUT_DIR [--every 0.25] [--points 4000] [--all]` | 代码渲染镜头按场景切分（画上去的东西整体换了位置或形状就算新场景），写出 `frames/`：每场景首 / 中 / 尾原尺寸帧、`scene_XX_layer.png`（画上去那一层的抠图，背景和文字已去掉）、`points/scene_XX.json`（这一层的采样点）、`scenes.json`（底色、背景光、前景颜色、块数、范围、重心随时间的轨迹）；深底浅底都适用；decompose 遇到代码渲染镜头会自动跑 |
+| `code-remake OUT_DIR [--reset] [--no-render] [--no-compare]` | 代码渲染镜头的第一版复刻：按场景的采样点 / 抠图、运动和背景光写出可编辑工程（`code/spec.json` + `render.py` + `overlays.ass`），对齐原片后渲染出 `code/remake.mp4` 并打分 |
+| `remake OUT_DIR [--code] [--no-overlays]` | 一条命令汇总复刻进度：静图按测得运动本地重建、已生成或放入 `remake/mine.json` 的片段自动剪入（加 `--code` 则代码渲染镜头用 `code-remake` 出草稿），其余原片占位；输出 `remake/remake.mp4`、`remake/compare.mp4` 和 `remake/status.md` |
 | `compare REF REMAKE [--scenes frames/scenes.json] [-o DIR]` | 逐帧比较复刻和原片画上去的那一层：落在哪、形状重合度、多少；两边各按自己的底色取前景，换了底色也能直接比；并给出要改什么（整体早晚几秒、偏左偏右、铺开范围、多少、前景颜色和底色差多少），整段、每个场景、最差的几帧各一份；`-o` 写出 `compare.json` 和最差时刻的左右对比图 `compare_worst.jpg` |
 | `drive OUT_DIR [--shots 3-7] [--depth] [--no-clean] [--prefer 10] [--max 15]` | 舞蹈 / 动作镜头的驱动视频：擦掉后期字幕和贴纸，在动作停顿、靠近拍点处切段，写出 `drive/seg_XX.mp4`（无声）、`seg_XX_first.jpg`（角色图按它对齐景别和朝向）、`seg_XX_music.wav`、`segments.jpg` 和带各路线提示词的 `README.md`；默认用复刻方案里的「动作驱动」单元（看图复核时 `performance.move` 标出的镜头）；`--depth` 同时出深度视频（需要 transformers + torch） |
 | `drive OUT_DIR --join [RESULTS]` | 把生成好的段（默认 `drive/results.json`：`{"seg_01": 路径}`）按段长对齐、拼起来、按镜头切开，写进 `remake/mine.json`，再跑 `remake` 出对比片 |
@@ -121,6 +124,23 @@ rea-video capsule-draft out/ref/breakdown.json --capsule-root $CC --capsule-name
 | `remake-plan` / `assemble` | 把方案里的生成单元写成任务、拼回成片 |
 | `remake-run JOBS [--dry-run] [--only G2\|2,5\|shot_002] [--capsule-root]` | 用 capsule-cinema 执行复刻任务（会计费）；有任务没生成出视频时退出码非 0 |
 | `capsule-draft breakdown.json` | 生成 capsule-cinema 胶囊草稿 |
+
+## 环境变量
+
+| 变量 | 默认值 / 取值 | 说明 |
+|---|---|---|
+| `REA_VLM_BASE_URL` / `REA_VLM_API_KEY` / `REA_VLM_MODEL` | — | OpenAI 兼容多模态接口配置（模型可逗号分隔做自动降级备选；未设时回退到 `VIDEO_ANALYSIS_*` 或 `GEMINI3_*`） |
+| `REA_VLM_TIMEOUT` | `180` | 单次 VLM 请求超时秒数（回退 `VIDEO_ANALYSIS_TIMEOUT_SECONDS`） |
+| `REA_VLM_MEDIA` | `both`（`both\|video\|frames`） | 发给 VLM 的媒体形态：短视频片段 + 关键帧、仅视频片段或仅关键帧 |
+| `REA_VLM_VIDEO_PART` | 自动探测（`image_url\|video_url`） | 视频片段在消息体中的字段形式；默认先试 `image_url`，被网关拒绝时自动切换为 `video_url` |
+| `REA_VLM_REASONING_EFFORT` | 未设（`low\|medium\|high`） | 透传给推理型多模态模型的思考强度 |
+| `REA_VIDEO_HOME` | `~/.rea-video` | 用户偏好（`prefs.json`）、纠正记忆与自定义能力地图目录 |
+| `REA_VIDEO_MODELS` | `~/.cache/rea-video/models` | 本地 ONNX 模型缓存目录（UVR、BandIt、OCR、SenseVoice、说话人模型） |
+| `REA_VIDEO_THREADS` | 自动（性能核 / 物理核，上限 `8`） | 每个本地 ONNX 模型（人声分离、音效分离、OCR、ASR）的推理线程数 |
+| `REA_OCR_REC_MODEL` | — | 离线环境下指定日文/韩文自定义 OCR 识别模型路径 |
+| `REA_ASR_LANG` | `auto`（`auto\|bn`） | 本地语音识别语种（同 `--asr-lang`） |
+| `REA_CHROME` | 自动查找本机浏览器 | `rea-video pdf` 使用的 Chrome / Chromium / Edge 可执行文件路径 |
+| `CAPSULE_CINEMA_ROOT` / `CAPSULE_CINEMA_PYTHON` | `~/code/github/capsule-cinema` | capsule-cinema 仓库根目录及其 Python 解释器路径 |
 
 ## 工作流（设计目标；目前完成到拆解和 AI 镜头复刻）
 

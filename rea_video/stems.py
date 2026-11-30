@@ -66,13 +66,15 @@ def ensure_model(force: bool = False) -> Path:
 def _session():
     import onnxruntime as ort
 
+    so = ort.SessionOptions()
+    so.intra_op_num_threads = model_threads()
     try:
-        return ort.InferenceSession(str(ensure_model()), providers=["CPUExecutionProvider"])
+        return ort.InferenceSession(str(ensure_model()), so, providers=["CPUExecutionProvider"])
     except Exception as e:  # corrupted cache (e.g. an older interrupted download): fetch again once
         if "protobuf" not in str(e).lower() and "load model" not in str(e).lower():
             raise
         LOG.warning("cached stem model is unreadable (%s); downloading again", str(e)[:120])
-        return ort.InferenceSession(str(ensure_model(force=True)), providers=["CPUExecutionProvider"])
+        return ort.InferenceSession(str(ensure_model(force=True)), so, providers=["CPUExecutionProvider"])
 
 
 def load_stereo(path: str | Path) -> np.ndarray | None:
